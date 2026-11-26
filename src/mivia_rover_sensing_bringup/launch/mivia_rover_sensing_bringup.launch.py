@@ -1,11 +1,47 @@
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, LogInfo, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, TextSubstitution
 from launch_ros.actions import Node
 from ament_index_python.packages import get_package_share_directory
 import os
+
+# Stable device symlink created by udev/99-xsens-mti.rules
+_XSENS_UDEV_SYMLINK = '/dev/xsens_imu'
+
+
+def _make_xsens_node(context, params_file):
+    """
+    Prefer the fixed, udev-pinned device path. If the rule isn't installed
+    (or the symlink hasn't appeared yet), fall back to the driver's own device
+    scan instead of failing outright - this only works if exactly one
+    Xsens-compatible serial device is connected.
+    """
+    actions = []
+    if os.path.exists(_XSENS_UDEV_SYMLINK):
+        overrides = {'scan_for_devices': False, 'port': _XSENS_UDEV_SYMLINK, 'baudrate': 921600}
+    else:
+        overrides = {'scan_for_devices': True}
+        actions.append(LogInfo(msg=(
+            f"[sensing bringup] '{_XSENS_UDEV_SYMLINK}' not found (udev rule not installed, "
+            "or sensor unplugged). Falling back to scan_for_devices=true - this only works if "
+            "exactly one Xsens-compatible serial device is connected. To fix: "
+            "sudo <path-to>/mivia_rover_sensing/udev/install_udev_rules.sh"
+        )))
+
+    actions.append(Node(
+        package='xsens_mti_ros2_driver',
+        executable='xsens_mti_node',
+        name='xsens_mti_node',
+        output='screen',
+        additional_env={'RCUTILS_LOGGING_USE_STDOUT': '1', 'RCUTILS_LOGGING_BUFFERED_STREAM': '1'},
+        # Later entries override earlier ones for the same key: the yaml
+        # provides everything else, `overrides` only touches device selection.
+        parameters=[params_file, overrides],
+    ))
+    return actions
+
 
 def generate_launch_description():
 
@@ -60,25 +96,26 @@ def generate_launch_description():
             )
     )
 
-    xsens_launch_file_path = os.path.join(
-        get_package_share_directory('xsens_mti_ros2_driver'),
-        'launch',
-        'xsens_mti_node.launch.py'
-    )
+    # --- Xsens MTi-8 and NTRIP client -----------------------------------
+    # The drivers come from our fork of the Xsens repository (see
+    # mivia_rover.repos); the rover's parameters live here, in config/, so the
+    # fork only carries code changes.
+    bringup_config_dir = os.path.join(
+        get_package_share_directory('mivia_rover_sensing_bringup'), 'config')
 
-    xsens_driver = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(xsens_launch_file_path),
+    xsens_driver = OpaqueFunction(
+        function=_make_xsens_node,
+        kwargs={'params_file': os.path.join(bringup_config_dir, 'xsens_mti_node.yaml')},
         condition=IfCondition(enable_xsens),
     )
 
-    ntrip_launch_file_path = os.path.join(
-        get_package_share_directory('ntrip'),
-        'launch',
-        'ntrip_launch.py'
-    )
-
-    ntrip_client = IncludeLaunchDescription(
-        PythonLaunchDescriptionSource(ntrip_launch_file_path),
+    ntrip_client = Node(
+        package='ntrip',
+        executable='ntrip',
+        name='ntrip_client',
+        output='screen',
+        parameters=[os.path.join(bringup_config_dir, 'ntrip-param.yaml')],
+        remappings=[('nmea', 'nmea'), ('rtcm', 'rtcm')],
         condition=IfCondition(enable_ntrip),
     )
 

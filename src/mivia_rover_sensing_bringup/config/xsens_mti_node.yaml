@@ -85,9 +85,14 @@
         # 1) 0: Use UTCTime from MTI, recommended for accurate time synchronization.
         # 2) 1: Use UTCTime based on the SampleTimeFine from MTI.
         # 3) 2: Use UTCTime from the host device.
+        # 4) 3: Use SampleTimeFine from MTi mapped onto the host clock (offset and drift
+        #       estimated from the packets that reach the host fastest).
         # Note: Ensure "UTC Time" or "Sample Time Fine" is selected in MT Manager under Device Settings > Output Configurations, 
         # or you could also set 'enable_deviceConfig: true' for once to configure output.
-        time_option: 0
+        # Mivia Rover: 3, so /imu/data shares the Jetson clock with the Velodyne, the
+        # wheels and the UWB (indoors the MTi UTC clock counts from 1970) without the
+        # USB burst jitter of option 2. Option 3 exists only in our fork of the driver.
+        time_option: 3
 
         # Logging Configuration
         # ---------------------
